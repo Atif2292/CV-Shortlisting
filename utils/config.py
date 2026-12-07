@@ -57,6 +57,7 @@ PLAN_LABELS = {
     "trial":  "Free Trial",
     "pro":    "Professional",
     "agency": "Agency",
+    "owner":  "Owner (Unlimited)",
 }
 PLAN_PRICES_GBP = {"pro": 99, "agency": 199}
 
@@ -104,6 +105,27 @@ def trial_allowed_emails() -> list:
 
 
 TRIAL_ALLOWED_EMAILS: list = []   # tests can set this directly
+
+
+# ── Owner / unlimited access ────────────────────────────────────────────
+# Owner accounts always get an unlimited plan and can sign in with OWNER_LOGIN_CODE
+# (set privately in Streamlit Secrets) instead of waiting for the emailed OTP.
+DEFAULT_OWNER_EMAILS = ["mohdatif2292@gmail.com", "theaicoach24@gmail.com"]
+OWNER_CV_QUOTA = _int_setting("OWNER_CV_QUOTA", 1_000_000)   # effectively unlimited
+# Private 6-digit sign-in code for owner accounts. MUST be set in Streamlit Secrets,
+# never committed. Leave empty to disable the owner-code login entirely.
+OWNER_LOGIN_CODE = re.sub(r"\D", "", get_setting("OWNER_LOGIN_CODE", ""))
+
+
+def owner_emails() -> list:
+    """Owner addresses that always get unlimited access. Read on every call so a change
+    in Streamlit's secrets applies without restarting the app."""
+    res = _email_list_setting("OWNER_EMAILS")
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        for e in DEFAULT_OWNER_EMAILS:
+            if e not in res:
+                res.append(e)
+    return res
 
 # ── Stripe ───────────────────────────────────────────────────────────────────
 STRIPE_SECRET_KEY = get_setting("STRIPE_SECRET_KEY")
