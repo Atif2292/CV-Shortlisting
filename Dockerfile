@@ -12,6 +12,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY --chown=app:app . .
+# data/ holds the SQLite database; mount a volume here so it survives restarts
+RUN mkdir -p /app/data && chown app:app /app/data
 USER app
 
 ENV APP_ENV=production PYTHONUNBUFFERED=1

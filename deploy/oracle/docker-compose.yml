@@ -1,0 +1,27 @@
+# RankCV on an always-on server (Oracle Cloud Always Free). Never sleeps.
+# Caddy serves app.rankcv.io over HTTPS (certificate renews itself) and proxies to Streamlit.
+services:
+  app:
+    build: ../..
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - rankcv-data:/app/data
+    expose:
+      - "8501"
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - APP_DOMAIN=${APP_DOMAIN:-app.rankcv.io}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      - app
+volumes:
+  rankcv-data:
+  caddy-data:
