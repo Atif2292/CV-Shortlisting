@@ -2409,8 +2409,12 @@ def _render_auth_page(mode: str) -> None:
 
         if pending:
             # ── Step 2: enter the emailed code ───────────────────────────────
-            render_html(f'<div class="rc-auth-title">Check your email</div>'
-                        f'<div class="rc-auth-sub">Enter the 6-digit code we sent to <b>{_e(pending)}</b>.</div>')
+            if st.session_state.get("auth_owner_code"):
+                render_html(f'<div class="rc-auth-title">Owner sign-in</div>'
+                            f'<div class="rc-auth-sub">Enter your owner code for <b>{_e(pending)}</b>.</div>')
+            else:
+                render_html(f'<div class="rc-auth-title">Check your email</div>'
+                            f'<div class="rc-auth-sub">Enter the 6-digit code we sent to <b>{_e(pending)}</b>.</div>')
             if st.session_state.dev_login_code:
                 st.info(f"Development mode: your code is **{st.session_state.dev_login_code}**")
             code_in = st.text_input("6-digit code", max_chars=6, placeholder="Enter code",
@@ -2423,6 +2427,7 @@ def _render_auth_page(mode: str) -> None:
                     _sign_in(acc)
                     st.session_state.auth_pending_email = ""
                     st.session_state.dev_login_code = ""
+                    st.session_state.auth_owner_code = False
                     if "auth" in st.query_params:
                         del st.query_params["auth"]
                     _flash("success", f"Welcome! {msg}")
@@ -2437,6 +2442,7 @@ def _render_auth_page(mode: str) -> None:
                 if st.button("Use a different email", key="btn_code_change", type="tertiary"):
                     st.session_state.auth_pending_email = ""
                     st.session_state.dev_login_code = ""
+                    st.session_state.auth_owner_code = False
                     st.rerun()
 
         elif mode == "login":
@@ -2447,8 +2453,15 @@ def _render_auth_page(mode: str) -> None:
                                      key="auth_email_login", label_visibility="collapsed").strip()
             if st.button("Send login code", type="primary", use_container_width=True, key="btn_login_send"):
                 ok, msg = validate_email(email_in)
+                _owner_set = {canonical_email(normalize_email(e)) for e in config.owner_emails()}
                 if not ok:
                     st.error(msg)
+                elif config.OWNER_LOGIN_CODE and canonical_email(normalize_email(email_in)) in _owner_set:
+                    st.session_state.auth_pending_email = normalize_email(email_in)
+                    st.session_state.auth_pending_company = ""
+                    st.session_state.auth_pending_terms = True
+                    st.session_state.auth_owner_code = True
+                    st.rerun()
                 elif not get_account(email_in):
                     st.session_state["auth_email_signup"] = email_in
                     _flash("info", "There's no RankCV account for that email yet. Create one below — it's free.")
