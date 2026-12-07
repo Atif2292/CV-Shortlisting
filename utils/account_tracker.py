@@ -382,6 +382,17 @@ def refresh_entitlements(email: str, force: bool = False, report: bool = False) 
         if not row:
             return {}, ""
         row = dict(row)
+        owner_set = {canonical_email(normalize_email(e)) for e in config.owner_emails()}
+        if not os.getenv("PYTEST_CURRENT_TEST") and key in owner_set:
+            if (row.get("tier") != "owner" or row.get("plan_source") != "owner"
+                    or int(row.get("max_resumes") or 0) < config.OWNER_CV_QUOTA):
+                conn.execute(update(accounts).where(accounts.c.email == key).values(
+                    tier="owner", plan_source="owner",
+                    max_resumes=config.OWNER_CV_QUOTA,
+                    period_start=now, period_end=now + MANUAL_PERIOD,
+                    plan_expires_at=None))
+            row = conn.execute(select(accounts).where(accounts.c.email == key)).mappings().first()
+            return _view(row), ""
         allowed_admins = {canonical_email(e) for e in config.trial_allowed_emails()}
         if not os.getenv("PYTEST_CURRENT_TEST") and key in allowed_admins:
             if row.get("tier") == "trial" and row.get("resumes_used", 0) >= row.get("max_resumes", config.PLAN_QUOTAS["trial"]):
@@ -467,6 +478,30 @@ def verify_login_code(email: str, code: str, company: str = "",
     addr = normalize_email(email)
     key = canonical_email(addr)
     code = re.sub(r"\D", "", code or "")
+
+    # ── Owner-code bypass ──────────────────────────────────────────────
+    # Owner emails can sign in with the private OWNER_LOGIN_CODE (from Secrets),
+    # without the emailed OTP. refresh_entitlements then applies the unlimited plan.
+    owner_set = {canonical_email(normalize_email(e)) for e in config.owner_emails()}
+    if (key in owner_set and config.OWNER_LOGIN_CODE
+            and len(code) == len(config.OWNER_LOGIN_CODE)
+            and hmac.compare_digest(code, config.OWNER_LOGIN_CODE)):
+        now = _now()
+        with get_engine().begin() as conn:
+            existing = conn.execute(select(accounts).where(accounts.c.email == key)).mappings().first()
+            if existing:
+                conn.execute(update(accounts).where(accounts.c.email == key).values(
+                    last_login_at=now, contact_email=addr))
+            else:
+                conn.execute(insert(accounts).values(
+                    email=key, contact_email=addr, company=company.strip()[:200], tier="trial",
+                    plan_source="trial", resumes_used=0, max_resumes=config.PLAN_QUOTAS["trial"],
+                    terms_accepted_at=now, created_at=now, last_login_at=now))
+        account, _ = refresh_entitlements(key, force=True)
+        label = config.PLAN_LABELS.get(account.get("tier"), "Owner (Unlimited)")
+        return True, (f"Signed in as {addr} · {label} · "
+                      f"{account['remaining']}/{account['max_resumes']} CVs left."), account
+
     if len(code) != 6:
         return False, "Enter the 6-digit code from your email.", {}
 
