@@ -1,31 +1,60 @@
 name: RankCV Keep-Alive Heartbeat
 
+# Streamlit Community Cloud only counts real browser visits as activity —
+# plain curl pings don't stop the app from sleeping. This opens the app in
+# headless Chromium and clicks the wake button if it has already gone to sleep.
+
 on:
   schedule:
-    # Run every 10 minutes, 24/7/365 to keep the server warm and prevent inactivity sleep
-    - cron: '*/10 * * * *'
+    - cron: '0 * * * *'   # every hour (UTC)
   workflow_dispatch:
 
 jobs:
   heartbeat:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Send Keep-Alive Ping to RankCV Engine & Backend Worker
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Playwright
         run: |
-          # 1. Ping main app endpoint
-          STATUS1=$(curl -s -o /dev/null -w "%{http_code}" -L \
-            -H "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" \
-            "https://cv-shortlisting-heyjnwnkxygbb9saat9jjs.streamlit.app/")
-          echo "Main app endpoint returned: $STATUS1 at $(date -u)"
+          pip install playwright
+          python -m playwright install --with-deps chromium
 
-          # 2. Ping core health endpoint (keeps worker container active)
-          STATUS2=$(curl -s -o /dev/null -w "%{http_code}" -L \
-            -H "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" \
-            "https://cv-shortlisting-heyjnwnkxygbb9saat9jjs.streamlit.app/~/+/_stcore/health")
-          echo "Core health endpoint returned: $STATUS2 at $(date -u)"
+      - name: Visit RankCV and wake it if asleep
+        env:
+          APP_URL: https://cv-shortlisting-heyjnwnkxygbb9saat9jjs.streamlit.app/
+        run: |
+          python - <<'EOF'
+          import os
+          from playwright.sync_api import sync_playwright
 
-          if [ "$STATUS2" -eq 200 ] || [ "$STATUS1" -eq 200 ] || [ "$STATUS1" -eq 303 ]; then
-            echo "✅ Engine is warm and active."
-          else
-            echo "⚠️ Unexpected status: app=$STATUS1 health=$STATUS2"
-          fi
+          url = os.environ["APP_URL"]
+          WAKE_TEXT = "get this app back up"
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page()
+              page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+              page.wait_for_timeout(5_000)
+
+              clicked = False
+              # The wake button can be on the page itself or inside an iframe
+              for frame in page.frames:
+                  btn = frame.get_by_role("button", name=WAKE_TEXT, exact=False)
+                  if btn.count() > 0:
+                      btn.first.click()
+                      clicked = True
+                      print("App was asleep - clicked the wake button.")
+                      break
+
+              if clicked:
+                  page.wait_for_timeout(60_000)   # give it time to boot
+              else:
+                  print("App is awake - visit registered.")
+                  page.wait_for_timeout(15_000)   # stay long enough for the websocket session to count
+
+              browser.close()
+          EOF
